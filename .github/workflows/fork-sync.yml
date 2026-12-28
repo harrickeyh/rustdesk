@@ -58,21 +58,22 @@ jobs:
             exit 0
           fi
 
-          # A conflict fails, and so emails, once per release and branch state, not every day.
+          # On a conflict, leave a marker branch and succeed, so no failure email is sent. The
+          # scheduled Claude task on the PC looks for the marker and does the rebase.
           old=$(git rev-parse HEAD)
           marker="refs/heads/fork-conflict/$latest"
           if [ "$(git ls-remote origin "$marker" | cut -f1)" = "$old" ]; then
-            echo "::warning::$latest still conflicts with the patches; waiting for a manual rebase."
+            echo "::warning::$latest still conflicts with the patches; waiting for the Claude task on the PC."
             exit 0
           fi
 
           git config user.name "fork-sync"
           git config user.email "fork-sync@users.noreply.github.com"
           if ! git rebase --onto "refs/tags/$latest" "refs/tags/$base"; then
-            echo "::error::Patches conflict with $latest in: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+            echo "::warning::Patches conflict with $latest in: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
             git rebase --abort
             git push --force origin "$old:$marker"
-            exit 1
+            exit 0
           fi
 
           git push --force origin "$old:refs/heads/fork-backup/$base"
