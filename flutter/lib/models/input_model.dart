@@ -1405,6 +1405,15 @@ class InputModel {
     await sendMouse('up', button);
   }
 
+  /// Replaces the left click of a tap on the remote screen while it is set.
+  Future<void> Function()? onScreenTap;
+
+  /// A tap on the remote screen: a left click unless [onScreenTap] is set.
+  Future<void> screenTap() async {
+    final replacement = onScreenTap;
+    await (replacement != null ? replacement() : tap(MouseButtons.left));
+  }
+
   Future<void> tapDown(MouseButtons button) async {
     await sendMouse('down', button);
   }

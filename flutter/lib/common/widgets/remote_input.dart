@@ -168,9 +168,10 @@ class _RawTouchGestureDetectorRegionState
       if (isMoved) {
         // If pan already handled 'down', don't send it again.
         if (lastTapDownDetails != null && !_touchModePanStarted) {
-          await inputModel.tapDown(MouseButtons.left);
+          await inputModel.screenTap();
+        } else {
+          await inputModel.tapUp(MouseButtons.left);
         }
-        await inputModel.tapUp(MouseButtons.left);
       }
     }
   }
@@ -191,7 +192,7 @@ class _RawTouchGestureDetectorRegionState
         return;
       }
       // Mobile, "Mouse mode"
-      await inputModel.tap(MouseButtons.left);
+      await inputModel.screenTap();
     }
   }
 
@@ -225,8 +226,8 @@ class _RawTouchGestureDetectorRegionState
         return;
       }
     }
-    await inputModel.tap(MouseButtons.left);
-    await inputModel.tap(MouseButtons.left);
+    await inputModel.screenTap();
+    await inputModel.screenTap();
   }
 
   onLongPressDown(LongPressDownDetails d) async {

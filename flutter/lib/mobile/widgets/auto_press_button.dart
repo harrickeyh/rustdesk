@@ -1,10 +1,10 @@
-// A floating, movable button that presses one input, or takes turns between two.
-//   Tap the round button: press the next input.
-//   Tap the label below it: switch between one button, click + Enter and click + Y.
-//   Hold the round button: choose the button for the first mode.
+// A floating, movable switch for a mode in which taps on the remote screen send
+// other inputs than a left click, taking turns if there are two.
+//   Tap the round button: turn the mode on or off. Hiding the button turns it off.
+//   Tap the label below it: switch between click + Enter, click + Y and one input.
+//   Hold the round button: choose the one input.
 //   Drag: move it.
 
-import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -28,10 +28,9 @@ const String _kLeftClick = 'click';
 const String _kRightClick = 'right-click';
 // Games that read the keyboard once per frame miss a press that is released
 // immediately.
-const Duration _kTapHold = Duration(milliseconds: 50);
+const Duration _kHold = Duration(milliseconds: 50);
 
 final Map<String, String> _kInputs = {
-  _kLeftClick: 'Click',
   _kRightClick: 'Right click',
   'VK_SPACE': 'Space',
   'VK_RETURN': 'Enter',
@@ -45,7 +44,7 @@ final Map<String, String> _kInputs = {
     c: c.toUpperCase(),
 };
 
-enum _Mode { single, clickEnter, clickY }
+enum _Mode { clickEnter, clickY, single }
 
 class AutoPressButton extends StatefulWidget {
   final FFI ffi;
@@ -55,18 +54,14 @@ class AutoPressButton extends StatefulWidget {
   State<AutoPressButton> createState() => _AutoPressButtonState();
 }
 
-class _AutoPressButtonState extends State<AutoPressButton>
-    with WidgetsBindingObserver {
+class _AutoPressButtonState extends State<AutoPressButton> {
   Offset? _position;
   Rect? _blockedRect;
 
-  _Mode _mode = _Mode.single;
-  String _input = _kLeftClick;
-
-  Timer? _releaseTimer;
+  bool _on = false;
+  _Mode _mode = _Mode.clickEnter;
+  String _input = 'VK_SPACE';
   int _turn = 0;
-  // Input currently pressed on the remote side.
-  String? _pressed;
 
   InputModel get _inputModel => widget.ffi.inputModel;
   CursorModel get _cursorModel => widget.ffi.cursorModel;
@@ -96,66 +91,50 @@ class _AutoPressButtonState extends State<AutoPressButton>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     final mode = bind.mainGetLocalOption(key: _kOptionMode);
     _mode = _Mode.values
-        .firstWhere((m) => m.name == mode, orElse: () => _Mode.single);
+        .firstWhere((m) => m.name == mode, orElse: () => _Mode.clickEnter);
     final input = bind.mainGetLocalOption(key: _kOptionInput);
     if (_kInputs.containsKey(input)) _input = input;
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _release();
+    _inputModel.onScreenTap = null;
     _setBlockedRect(null);
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Timers may not run in the background, so don't leave an input pressed.
-    if (state != AppLifecycleState.resumed) _release();
-  }
-
-  void _pressNext() {
-    _release();
+  Future<void> _pressNext() async {
+    final inputModel = _inputModel;
     final inputs = _inputs;
     final input = inputs[_turn % inputs.length];
     _turn = (_turn + 1) % inputs.length;
-    _pressed = input;
-    _send(input, true);
-    _releaseTimer = Timer(_kTapHold, _release);
+    await _send(inputModel, input, true);
+    await Future.delayed(_kHold);
+    await _send(inputModel, input, false);
   }
 
-  void _release() {
-    _releaseTimer?.cancel();
-    _releaseTimer = null;
-    final input = _pressed;
-    if (input == null) return;
-    _pressed = null;
-    _send(input, false);
-  }
-
-  void _send(String input, bool down) {
+  Future<void> _send(InputModel inputModel, String input, bool down) async {
     if (input == _kLeftClick || input == _kRightClick) {
       final button =
           input == _kLeftClick ? MouseButtons.left : MouseButtons.right;
-      down ? _inputModel.tapDown(button) : _inputModel.tapUp(button);
+      await (down ? inputModel.tapDown(button) : inputModel.tapUp(button));
     } else {
-      _inputModel.inputKey(input, down: down, press: false);
+      inputModel.inputKey(input, down: down, press: false);
     }
   }
 
-  void _onTap() {
-    HapticFeedback.lightImpact();
-    _pressNext();
+  void _toggle() {
+    HapticFeedback.mediumImpact();
+    setState(() => _on = !_on);
+    _turn = 0;
+    _inputModel.onScreenTap = _on ? _pressNext : null;
   }
 
   void _nextMode() {
     HapticFeedback.selectionClick();
     setState(() {
-      _release();
       _turn = 0;
       _mode = _Mode.values[(_mode.index + 1) % _Mode.values.length];
     });
@@ -181,7 +160,6 @@ class _AutoPressButtonState extends State<AutoPressButton>
     );
     if (picked == null || !mounted) return;
     setState(() {
-      _release();
       _input = picked;
       _turn = 0;
       _mode = _Mode.single;
@@ -236,14 +214,16 @@ class _AutoPressButtonState extends State<AutoPressButton>
 
   Widget _roundButton() {
     return GestureDetector(
-      onTap: _onTap,
+      onTap: _toggle,
       onLongPressStart: (d) => _showSettings(d.globalPosition),
       child: Container(
         width: _kButtonSize,
         height: _kButtonSize,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: Colors.black.withOpacity(0.5),
+          color: _on
+              ? Colors.blue.withOpacity(0.8)
+              : Colors.black.withOpacity(0.5),
           border: Border.all(color: Colors.white.withOpacity(0.8), width: 2),
         ),
         child: const Icon(Icons.touch_app, color: Colors.white, size: 34),
