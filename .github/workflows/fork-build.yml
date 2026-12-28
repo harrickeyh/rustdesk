@@ -1,0 +1,83 @@
+name: Fork Build
+
+# Builds every push to the patched branch into its own pre-release. It becomes the "latest"
+# release, which the PC updater and Obtainium follow, only when the Windows installer and the
+# phone APK both exist and the APK is signed with the permanent key.
+
+on:
+  push:
+    branches:
+      - fix/keyboard-input
+    paths-ignore:
+      - "fork-tools/**"
+  workflow_dispatch:
+
+concurrency:
+  group: fork-build
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Create pre-release
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tag="fork-$version-$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          gh release create "$tag" --prerelease --title "$tag" --notes "RustDesk $version with fork patches, built from $GITHUB_SHA."
+
+  build:
+    needs: [prepare]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/flutter-build.yml
+    secrets: inherit
+    with:
+      upload-artifact: true
+      upload-tag: ${{ needs.prepare.outputs.tag }}
+
+  publish:
+    # A failed macOS/Linux/iOS job must not hold back the PC and phone builds.
+    needs: [prepare, build]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      HAS_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY != '' }}
+    steps:
+      - name: Publish as latest
+        run: |
+          assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          echo "$assets"
+          for pattern in 'x86_64\.msi$' 'aarch64(-signed)?\.apk$'; do
+            if ! grep -qE "$pattern" <<< "$assets"; then
+              echo "::error::$TAG has no file matching $pattern; not publishing it."
+              exit 1
+            fi
+          done
+          if [ "$HAS_SIGNING_KEY" != "true" ]; then
+            echo "::notice::ANDROID_SIGNING_KEY is not set, so $TAG stays a pre-release."
+            exit 0
+          fi
+          gh release edit "$TAG" --prerelease=false --latest
