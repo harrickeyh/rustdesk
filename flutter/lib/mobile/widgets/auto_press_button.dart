@@ -1,7 +1,7 @@
-// A floating, movable button that repeats an input until it is tapped again.
-//   Tap the round button: start or stop.
+// A floating, movable button that presses one input, or takes turns between two.
+//   Tap the round button: press the next input.
 //   Tap the label below it: switch between one button, click + Enter and click + Y.
-//   Hold the round button: choose the button for the first mode, and the speed.
+//   Hold the round button: choose the button for the first mode.
 //   Drag: move it.
 
 import 'dart:async';
@@ -23,11 +23,12 @@ const double _kMargin = 12;
 
 const String _kOptionMode = 'auto-press-mode';
 const String _kOptionInput = 'auto-press-input';
-const String _kOptionRate = 'auto-press-rate';
 
 const String _kLeftClick = 'click';
 const String _kRightClick = 'right-click';
-const List<int> _kRates = [5, 10, 20];
+// Games that read the keyboard once per frame miss a press that is released
+// immediately.
+const Duration _kTapHold = Duration(milliseconds: 50);
 
 final Map<String, String> _kInputs = {
   _kLeftClick: 'Click',
@@ -61,15 +62,14 @@ class _AutoPressButtonState extends State<AutoPressButton>
 
   _Mode _mode = _Mode.single;
   String _input = _kLeftClick;
-  int _rate = 10;
 
-  Timer? _timer;
-  // Inputs currently pressed on the remote side.
-  List<String> _pressed = const [];
+  Timer? _releaseTimer;
+  int _turn = 0;
+  // Input currently pressed on the remote side.
+  String? _pressed;
 
   InputModel get _inputModel => widget.ffi.inputModel;
   CursorModel get _cursorModel => widget.ffi.cursorModel;
-  bool get _running => _timer != null;
 
   List<String> get _inputs {
     switch (_mode) {
@@ -102,57 +102,39 @@ class _AutoPressButtonState extends State<AutoPressButton>
         .firstWhere((m) => m.name == mode, orElse: () => _Mode.single);
     final input = bind.mainGetLocalOption(key: _kOptionInput);
     if (_kInputs.containsKey(input)) _input = input;
-    final rate = int.tryParse(bind.mainGetLocalOption(key: _kOptionRate));
-    if (_kRates.contains(rate)) _rate = rate!;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _stop();
+    _release();
     _setBlockedRect(null);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Never keep pressing while the user can't see the button.
-    if (state != AppLifecycleState.resumed && _running) {
-      setState(_stop);
-    }
+    // Timers may not run in the background, so don't leave an input pressed.
+    if (state != AppLifecycleState.resumed) _release();
   }
 
-  void _start() {
-    _timer?.cancel();
-    // Hold for half of each cycle: games that read the keyboard once per frame
-    // miss a press that is released immediately.
-    _timer = Timer.periodic(
-        Duration(milliseconds: 500 ~/ _rate), (_) => _toggleInputs());
-    _toggleInputs();
-  }
-
-  void _stop() {
-    _timer?.cancel();
-    _timer = null;
+  void _pressNext() {
     _release();
-  }
-
-  void _toggleInputs() {
-    if (_pressed.isNotEmpty) {
-      _release();
-      return;
-    }
-    _pressed = _inputs;
-    for (final input in _pressed) {
-      _send(input, true);
-    }
+    final inputs = _inputs;
+    final input = inputs[_turn % inputs.length];
+    _turn = (_turn + 1) % inputs.length;
+    _pressed = input;
+    _send(input, true);
+    _releaseTimer = Timer(_kTapHold, _release);
   }
 
   void _release() {
-    for (final input in _pressed) {
-      _send(input, false);
-    }
-    _pressed = const [];
+    _releaseTimer?.cancel();
+    _releaseTimer = null;
+    final input = _pressed;
+    if (input == null) return;
+    _pressed = null;
+    _send(input, false);
   }
 
   void _send(String input, bool down) {
@@ -166,23 +148,23 @@ class _AutoPressButtonState extends State<AutoPressButton>
   }
 
   void _onTap() {
-    HapticFeedback.mediumImpact();
-    setState(() => _running ? _stop() : _start());
+    HapticFeedback.lightImpact();
+    _pressNext();
   }
 
   void _nextMode() {
     HapticFeedback.selectionClick();
     setState(() {
       _release();
+      _turn = 0;
       _mode = _Mode.values[(_mode.index + 1) % _Mode.values.length];
     });
     bind.mainSetLocalOption(key: _kOptionMode, value: _mode.name);
   }
 
   Future<void> _showSettings(Offset globalPosition) async {
-    setState(_stop);
     final size = MediaQuery.of(context).size;
-    final picked = await showMenu<Object>(
+    final picked = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(
           globalPosition.dx,
@@ -190,31 +172,22 @@ class _AutoPressButtonState extends State<AutoPressButton>
           size.width - globalPosition.dx,
           size.height - globalPosition.dy),
       items: [
-        for (final rate in _kRates)
-          CheckedPopupMenuItem<Object>(
-              value: rate,
-              checked: rate == _rate,
-              child: Text('$rate times a second')),
-        const PopupMenuDivider(),
         for (final e in _kInputs.entries)
-          CheckedPopupMenuItem<Object>(
+          CheckedPopupMenuItem<String>(
               value: e.key,
               checked: _mode == _Mode.single && e.key == _input,
               child: Text(e.value)),
       ],
     );
     if (picked == null || !mounted) return;
-    if (picked is int) {
-      setState(() => _rate = picked);
-      bind.mainSetLocalOption(key: _kOptionRate, value: '$picked');
-    } else if (picked is String) {
-      setState(() {
-        _input = picked;
-        _mode = _Mode.single;
-      });
-      bind.mainSetLocalOption(key: _kOptionInput, value: picked);
-      bind.mainSetLocalOption(key: _kOptionMode, value: _mode.name);
-    }
+    setState(() {
+      _release();
+      _input = picked;
+      _turn = 0;
+      _mode = _Mode.single;
+    });
+    bind.mainSetLocalOption(key: _kOptionInput, value: picked);
+    bind.mainSetLocalOption(key: _kOptionMode, value: _mode.name);
   }
 
   // Touches on the button must not also move or click the remote mouse.
@@ -270,13 +243,10 @@ class _AutoPressButtonState extends State<AutoPressButton>
         height: _kButtonSize,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: _running
-              ? Colors.red.withOpacity(0.75)
-              : Colors.black.withOpacity(0.5),
+          color: Colors.black.withOpacity(0.5),
           border: Border.all(color: Colors.white.withOpacity(0.8), width: 2),
         ),
-        child: Icon(_running ? Icons.stop : Icons.play_arrow,
-            color: Colors.white, size: 34),
+        child: const Icon(Icons.touch_app, color: Colors.white, size: 34),
       ),
     );
   }
