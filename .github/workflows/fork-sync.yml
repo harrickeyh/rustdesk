@@ -1,0 +1,80 @@
+name: Fork Sync
+
+# Rebases the patched branch onto new RustDesk releases. The push starts "Fork Build".
+# It pushes with a deploy key because GITHUB_TOKEN may not push workflow file changes, which
+# every upstream release has, and its pushes do not start other workflows.
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: fork-sync
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    env:
+      BRANCH: fix/keyboard-input
+      # Upstream often follows a release with a quick hotfix.
+      MIN_AGE_DAYS: 3
+      HAS_KEY: ${{ secrets.FORK_SYNC_DEPLOY_KEY != '' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Skip until the deploy key is set
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::FORK_SYNC_DEPLOY_KEY is not set; nothing to do."
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        if: env.HAS_KEY == 'true'
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          ssh-key: ${{ secrets.FORK_SYNC_DEPLOY_KEY }}
+
+      - name: Rebase onto the newest release
+        if: env.HAS_KEY == 'true'
+        run: |
+          set -euo pipefail
+          read -r latest published < <(gh api repos/rustdesk/rustdesk/releases/latest --jq '"\(.tag_name) \(.published_at)"')
+          if ! [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]; then
+            echo "::error::Unexpected release tag: $latest"
+            exit 1
+          fi
+
+          git fetch --quiet --no-tags https://github.com/rustdesk/rustdesk.git '+refs/tags/*:refs/tags/*'
+          base=$(git describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' HEAD)
+          echo "Patches are on $base; newest release is $latest ($published)."
+          if [ "$base" = "$latest" ] || [ "$(printf '%s\n' "$base" "$latest" | sort -V | tail -1)" != "$latest" ]; then
+            echo "Already up to date."
+            exit 0
+          fi
+          if [ $(( $(date +%s) - $(date -d "$published" +%s) )) -lt $(( MIN_AGE_DAYS * 86400 )) ]; then
+            echo "::notice::$latest is less than $MIN_AGE_DAYS days old; waiting."
+            exit 0
+          fi
+
+          # A conflict fails, and so emails, once per release and branch state, not every day.
+          old=$(git rev-parse HEAD)
+          marker="refs/heads/fork-conflict/$latest"
+          if [ "$(git ls-remote origin "$marker" | cut -f1)" = "$old" ]; then
+            echo "::warning::$latest still conflicts with the patches; waiting for a manual rebase."
+            exit 0
+          fi
+
+          git config user.name "fork-sync"
+          git config user.email "fork-sync@users.noreply.github.com"
+          if ! git rebase --onto "refs/tags/$latest" "refs/tags/$base"; then
+            echo "::error::Patches conflict with $latest in: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+            git rebase --abort
+            git push --force origin "$old:$marker"
+            exit 1
+          fi
+
+          git push --force origin "$old:refs/heads/fork-backup/$base"
+          git push --force-with-lease="$BRANCH:$old" origin "HEAD:refs/heads/$BRANCH"
+          echo "::notice::Rebased from $base onto $latest."
