@@ -40,6 +40,8 @@ use crate::{
     ui_interface::{get_api_server as ui_get_api_server, get_option, set_option},
 };
 
+mod fork_update;
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum GrabState {
     Ready,
@@ -1186,6 +1188,13 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
 // Because the url is always `https://api.rustdesk.com/version/latest`.
 #[tokio::main(flavor = "current_thread")]
 pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
+    if let Some(current) = fork_update::current_build() {
+        let result = fork_update::check(current).await;
+        if result.is_err() {
+            clear_software_update_url();
+        }
+        return result;
+    }
     let (request, url) =
         hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
     let proxy_conf = Config::get_socks();

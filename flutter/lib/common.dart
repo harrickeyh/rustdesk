@@ -4114,6 +4114,11 @@ void earlyAssert() {
   assert('\1' == '1');
 }
 
+/// Whether an update notice points at a release of this fork (see src/common/fork_update.rs).
+/// The built-in updater only installs official releases, so these open in the browser.
+bool isForkReleaseUrl(String updateUrl) =>
+    updateUrl.contains('/releases/tag/fork-');
+
 void checkUpdate() {
   if (!isWeb) {
     if (!bind.isCustomClient()) {
