@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/mobile/widgets/auto_press_button.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse_widgets.dart';
 import 'package:flutter_hbb/mobile/widgets/game_keys_pad.dart';
@@ -105,6 +106,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   final FocusNode _physicalFocusNode = FocusNode();
   var _showEdit = false; // use soft keyboard
   var _showGameKeys = false;
+  var _showAutoPress = false;
 
   Worker? _waylandKeyboardGateWorker;
   bool _waylandKeyboardGateInitialized = false;
@@ -557,7 +559,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                         ? getBodyForDesktopWithListener()
                         : SafeArea(
                             child:
-                                OrientationBuilder(builder: (ctx, orientation) {
+                                Builder(builder: (ctx) {
+                              // The device orientation. OrientationBuilder goes by the space left
+                              // above the soft keyboard, so opening it could look like a rotation
+                              // and reset the zoom.
+                              final orientation =
+                                  MediaQuery.of(ctx).orientation;
                               if (_currentOrientation != orientation) {
                                 Timer(const Duration(milliseconds: 200), () {
                                   gFFI.dialogManager
@@ -662,37 +669,29 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                   icon: Icon(Icons.sports_esports),
                                   onPressed: () => setState(
                                       () => _showGameKeys = !_showGameKeys)),
+                              IconButton(
+                                  color: _showAutoPress
+                                      ? Colors.lightBlueAccent
+                                      : Colors.white,
+                                  icon: Icon(Icons.ads_click),
+                                  onPressed: () => setState(() =>
+                                      _showAutoPress = !_showAutoPress)),
                               if (bind.mainGetBuildinOption(
                                       key: kOptionHideToolbarKeyboardSettings) !=
                                   'Y')
-                                IconButton(
-                                  color: Colors.white,
-                                  icon: Icon(gFFI.ffiModel.touchMode
-                                      ? Icons.touch_app
-                                      : Icons.mouse),
-                                  onPressed: () => setState(
-                                      () => _showGestureHelp = !_showGestureHelp),
+                                GestureDetector(
+                                  // The mode settings and gesture guide.
+                                  onLongPress: () =>
+                                      setState(() => _showGestureHelp = true),
+                                  child: IconButton(
+                                    color: Colors.white,
+                                    icon: Icon(gFFI.ffiModel.touchMode
+                                        ? Icons.touch_app
+                                        : Icons.mouse),
+                                    onPressed: _switchTouchMode,
+                                  ),
                                 ),
                             ]) +
-                  (isWeb
-                      ? []
-                      : <Widget>[
-                          futureBuilder(
-                              future: gFFI.invokeMethod(
-                                  "get_value", "KEY_IS_SUPPORT_VOICE_CALL"),
-                              hasData: (isSupportVoiceCall) => IconButton(
-                                    color: Colors.white,
-                                    icon: isAndroid && isSupportVoiceCall
-                                        ? SvgPicture.asset('assets/chat.svg',
-                                            colorFilter: ColorFilter.mode(
-                                                Colors.white, BlendMode.srcIn))
-                                        : Icon(Icons.message),
-                                    onPressed: () =>
-                                        isAndroid && isSupportVoiceCall
-                                            ? showChatOptions(widget.id)
-                                            : onPressedTextChat(widget.id),
-                                  ))
-                        ]) +
                   [
                     IconButton(
                       color: Colors.white,
@@ -749,6 +748,13 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             ffi: gFFI,
             onClose: () => setState(() => _showGameKeys = false),
           )),
+        if (_showAutoPress &&
+            gFFI.ffiModel.keyboard &&
+            !gFFI.ffiModel.viewOnly)
+          Positioned.fill(
+              // Keep its state when the widgets before it come and go.
+              key: const ValueKey('auto-press'),
+              child: AutoPressButton(ffi: gFFI)),
       ]);
 
   Widget getBodyForMobile() {
@@ -979,6 +985,19 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     });
   }
 
+  void _toggleTouchMode() {
+    gFFI.ffiModel.toggleTouchMode();
+    final v = gFFI.ffiModel.touchMode ? 'Y' : 'N';
+    bind.mainSetLocalOption(key: kOptionTouchMode, value: v);
+  }
+
+  void _switchTouchMode() {
+    _toggleTouchMode();
+    final touchMode = gFFI.ffiModel.touchMode;
+    if (touchMode) inputModel.setRelativeMouseMode(false);
+    showToast(translate(touchMode ? 'Touch mode' : 'Mouse mode'));
+  }
+
   /// aka changeTouchMode
   BottomAppBar getGestureHelp() {
     return BottomAppBar(
@@ -987,11 +1006,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             padding: EdgeInsets.symmetric(vertical: 10),
             child: GestureHelp(
               touchMode: gFFI.ffiModel.touchMode,
-              onTouchModeChange: (t) {
-                gFFI.ffiModel.toggleTouchMode();
-                final v = gFFI.ffiModel.touchMode ? 'Y' : 'N';
-                bind.mainSetLocalOption(key: kOptionTouchMode, value: v);
-              },
+              onTouchModeChange: (t) => _toggleTouchMode(),
               virtualMouseMode: gFFI.ffiModel.virtualMouseMode,
               inputModel: gFFI.inputModel,
             )));

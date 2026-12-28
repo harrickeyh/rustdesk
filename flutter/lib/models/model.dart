@@ -2818,7 +2818,10 @@ class CanvasModel with ChangeNotifier {
   }
 
   void saveMobileOffsetBeforeSoftKeyboard() {
+    // Reopened before the last close was restored: the saved values are still the right ones.
+    final restorePending = _timerMobileRestoreCanvasOffset?.isActive ?? false;
     _timerMobileRestoreCanvasOffset?.cancel();
+    if (restorePending) return;
     _offsetBeforeMobileSoftKeyboard = Offset(_x, _y);
     _scaleBeforeMobileSoftKeyboard = _scale;
   }
@@ -2833,14 +2836,24 @@ class CanvasModel with ChangeNotifier {
     }
     _timerMobileRestoreCanvasOffset = Timer(Duration(milliseconds: 100), () {
       updateSize();
-      _x = targetOffset.dx;
-      _y = targetOffset.dy;
-      _scale = targetScale;
+      if (_scale == targetScale) {
+        _x = targetOffset.dx;
+        _y = targetOffset.dy;
+      } else {
+        // Zoomed while the keyboard was open: keep that zoom and only fill the taller view.
+        _x = _fitOffset(_x, size.width, getDisplayWidth() * _scale);
+        _y = _fitOffset(_y, size.height, getDisplayHeight() * _scale);
+      }
       _offsetBeforeMobileSoftKeyboard = null;
       _scaleBeforeMobileSoftKeyboard = null;
       notifyListeners();
     });
   }
+
+  double _fitOffset(double offset, double view, double content) =>
+      content <= view
+          ? (view - content) / 2
+          : offset.clamp(view - content, 0.0).toDouble();
 
   // mobile only
   // Move the canvas to make the cursor visible(center) on the screen.
