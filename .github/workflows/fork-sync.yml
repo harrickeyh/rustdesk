@@ -6,7 +6,8 @@ name: Fork Sync
 
 on:
   schedule:
-    - cron: "17 9 * * *"
+    # Sunday 1:17 AM in Singapore; the Claude cloud task follows at 5 AM.
+    - cron: "17 17 * * 6"
   workflow_dispatch:
 
 concurrency:
@@ -59,11 +60,11 @@ jobs:
           fi
 
           # On a conflict, leave a marker branch and succeed, so no failure email is sent. The
-          # scheduled Claude task on the PC looks for the marker and does the rebase.
+          # weekly Claude cloud task looks for the marker and does the rebase.
           old=$(git rev-parse HEAD)
           marker="refs/heads/fork-conflict/$latest"
           if [ "$(git ls-remote origin "$marker" | cut -f1)" = "$old" ]; then
-            echo "::warning::$latest still conflicts with the patches; waiting for the Claude task on the PC."
+            echo "::warning::$latest still conflicts with the patches; waiting for the Claude cloud task."
             exit 0
           fi
 
