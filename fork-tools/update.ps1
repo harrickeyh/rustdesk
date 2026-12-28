@@ -117,7 +117,7 @@ try {
 
     $giveUp = (Get-Date).AddHours(3)
     while (Test-Connected) {
-        if ((Get-Date) -gt $giveUp) { Write-Log 'Someone is still connected; trying again tomorrow.'; exit 0 }
+        if ((Get-Date) -gt $giveUp) { Write-Log 'Someone is still connected; trying again next time.'; exit 0 }
         Start-Sleep -Seconds 300
     }
 

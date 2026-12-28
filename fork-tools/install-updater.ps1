@@ -1,4 +1,4 @@
-# Sets up the daily RustDesk update task. Asks for administrator approval once.
+# Sets up the weekly RustDesk update task. Asks for administrator approval once.
 #   install-updater.ps1            install or refresh the task
 #   install-updater.ps1 -Remove    remove the task and its files
 param([switch]$Remove)
@@ -41,10 +41,10 @@ if (-not (Test-Path $current)) {
 
 $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 $action = New-ScheduledTaskAction -Execute $powershell -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Dir\update.ps1`""
-$trigger = New-ScheduledTaskTrigger -Daily -At '4:30 AM'
+$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '4:30 AM'
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 
-Write-Host "Done. It checks daily at 4:30 AM. Log: $Dir\update.log"
+Write-Host "Done. It checks every Monday at 4:30 AM. Log: $Dir\update.log"
 & $powershell -NoProfile -ExecutionPolicy Bypass -File "$Dir\update.ps1" -Check
